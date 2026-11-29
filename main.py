@@ -26,10 +26,33 @@ def get_conn():
 def is_pg(conn):
     return DATABASE_URL is not None and not isinstance(conn, sqlite3.Connection)
 
+
 def init_db():
     conn = get_conn()
     cur = conn.cursor()
     pg = is_pg(conn)
+    try:
+        # Спроба перевірити чи є нові колонки - якщо немає, видаляємо стару таблицю
+        if pg:
+            cur.execute("SELECT column_name FROM information_schema.columns WHERE table_name='shifts'")
+            cols = [r[0] for r in cur.fetchall()]
+            if cols and 'total_brutto' not in cols:
+                print("Old schema detected, dropping shifts table...")
+                cur.execute("DROP TABLE IF EXISTS shifts")
+                cur.execute("DROP TABLE IF EXISTS payouts")
+                conn.commit()
+        else:
+            # SQLite - перевіряємо колонки
+            cur.execute("PRAGMA table_info(shifts)")
+            cols = [r[1] for r in cur.fetchall()]
+            if cols and 'total_brutto' not in cols:
+                print("Old SQLite schema detected, dropping...")
+                cur.execute("DROP TABLE IF EXISTS shifts")
+                cur.execute("DROP TABLE IF EXISTS payouts")
+                conn.commit()
+    except Exception as e:
+        print(f"Migration check: {e}")
+
     if pg:
         cur.execute("""
             CREATE TABLE IF NOT EXISTS shifts (
@@ -90,8 +113,7 @@ def init_db():
         """)
     conn.commit()
     conn.close()
-
-init_db()
+    print("DB init done - new schema ready")
 
 MAIN_KB = ReplyKeyboardMarkup([
     ["🚕 Почати зміну", "🏁 Закінчити зміну"],
