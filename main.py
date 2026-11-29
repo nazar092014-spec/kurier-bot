@@ -331,10 +331,21 @@ async def payouts_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
         text += f"{r[1]} → {r[0]} zł (додано {r[2][:10]})\n"
     await update.message.reply_text(text, reply_markup=MAIN_KB)
 
+async def error_handler(update, context):
+    print(f"ERROR: {context.error}")
+    import traceback
+    traceback.print_exception(type(context.error), context.error, context.error.__traceback__)
+    try:
+        if update and update.message:
+            await update.message.reply_text(f"Сталася помилка: {context.error}. Спробуй ще раз /cancel")
+    except:
+        pass
+
 def run_bot():
     import asyncio
     asyncio.set_event_loop(asyncio.new_event_loop())
     app = Application.builder().token(TOKEN).build()
+    app.add_error_handler(error_handler)
 
     conv_shift = ConversationHandler(
         entry_points=[MessageHandler(filters.Regex("^🚕 Почати зміну$"), start_shift), MessageHandler(filters.Regex("^🏁 Закінчити зміну$"), end_shift)],
