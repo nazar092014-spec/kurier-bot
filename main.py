@@ -230,6 +230,24 @@ async def all_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         text += f"{r[0]} | {r[3]} км | {r[4]}+{r[5]} = {r[6]} zł\n"
     await update.message.reply_text(text, reply_markup=MAIN_KB)
 
+
+# --- Render Web Service fix: маленький веб-сервер ---
+from threading import Thread
+try:
+    from flask import Flask
+    app_web = Flask(__name__)
+    @app_web.route('/')
+    def home():
+        return "Bot is running!"
+    def run_web():
+        import os
+        port = int(os.environ.get("PORT", 10000))
+        app_web.run(host="0.0.0.0", port=port)
+    Thread(target=run_web, daemon=True).start()
+except Exception as e:
+    print(f"Web server not started: {e}")
+# --- кінець фікса ---
+
 def main():
     app = Application.builder().token(TOKEN).build()
     conv = ConversationHandler(
