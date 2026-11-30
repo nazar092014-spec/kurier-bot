@@ -35,11 +35,11 @@ def init_db():
     else:
         cur.execute("CREATE TABLE IF NOT EXISTS shifts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, date TEXT, start_mileage REAL, end_mileage REAL, mileage REAL, earn_glovo REAL, earn_uber REAL, total_brutto REAL, total_netto REAL, zus_percent REAL, note TEXT, created_at TEXT)")
         cur.execute("CREATE TABLE IF NOT EXISTS payouts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, amount REAL, period_label TEXT, period_start TEXT, period_end TEXT, created_at TEXT)")
-    conn.commit(); conn.close(); print("DB V2+delete init")
+    conn.commit(); conn.close(); print("DB V2+delete+month init")
 
 init_db()
 
-MAIN_KB=ReplyKeyboardMarkup([["🚕 Почати зміну","🏁 Закінчити зміну"],["📊 Сьогодні","📅 Тиждень","📆 Місяць"],["📋 Всі зміни","💳 Виплата на карту"],["🗑 Видалити зміну","❓ Допомога"]],resize_keyboard=True)
+MAIN_KB=ReplyKeyboardMarkup([["🚕 Почати зміну","🏁 Закінчити зміну"],["📊 Сьогодні","📅 Тиждень"],["⏪ Минулий тиждень","📆 Місяць"],["📋 Всі зміни","💳 Виплата на карту"],["🗑 Видалити зміну","❓ Допомога"]],resize_keyboard=True)
 
 START_MILEAGE,END_MILEAGE,EARN_GLOVO,EARN_UBER,NOTE=range(5)
 PAYOUT_AMOUNT,PAYOUT_PERIOD=5,6
@@ -51,8 +51,8 @@ async def error_handler(update,context):
     print(f"ERROR: {context.error}")
     import traceback; traceback.print_exception(type(context.error), context.error, context.error.__traceback__)
 
-async def start(update,context): await update.message.reply_text("Привіт! V2 БРУТО/НЕТТО\n🚕 Почати\n🏁 Закінчити (покаже БРУТО-9%ЗУС=НЕТТО)\n💳 Виплата\n🗑 Видалити - якщо помилився\n📊 Статистика",reply_markup=MAIN_KB)
-async def help_cmd(update,context): await update.message.reply_text("🚕 Почати - старт пробіг\n🏁 Закінчити - кінець + Glovo БРУТО + Uber БРУТО → покаже БРУТО/НЕТТО\n💳 Виплата - скільки прийшло на карту\n🗑 Видалити - видалити останню або будь-яку зміну\n📋 Всі зміни - список\nКоманди: /today /week /month /payouts /delete",reply_markup=MAIN_KB)
+async def start(update,context): await update.message.reply_text("Привіт! V2 БРУТО/НЕТТО + ВИДАЛЕННЯ + МІСЯЦЬ ПО ТИЖНЯХ\n🚕 Почати\n🏁 Закінчити\n💳 Виплата\n🗑 Видалити\n⏪ Минулий тиждень\n📆 Місяць = по тижнях",reply_markup=MAIN_KB)
+async def help_cmd(update,context): await update.message.reply_text("🚕 Почати - старт пробіг\n🏁 Закінчити - кінець + Glovo БРУТО + Uber БРУТО\n💳 Виплата - скільки прийшло на карту\n🗑 Видалити - видалити зміну\n📊 Сьогодні / 📅 Тиждень / ⏪ Минулий / 📆 Місяць по тижнях\nКоманди: /today /week /lastweek /month /payouts /delete",reply_markup=MAIN_KB)
 
 async def start_shift(update,context): await update.message.reply_text("Пробіг ПОЧАТОК:"); return START_MILEAGE
 async def get_start_mileage(update,context):
@@ -103,18 +103,44 @@ async def save_shift(update,context,note):
 async def cancel(update,context): await update.message.reply_text("Скасовано",reply_markup=MAIN_KB); return ConversationHandler.END
 
 def get_stats(uid,where,params):
-    conn=get_conn(); cur=conn.cursor(); ph="%s" if is_pg(conn) else "?"; wp=where.replace("?",ph)
+    conn=get_conn(); cur=conn.cursor(); ph="%s" if is_pg(conn) else "?"
+    wp=where.replace("?",ph)
     cur.execute(f"SELECT COUNT(*), COALESCE(SUM(mileage),0), COALESCE(SUM(earn_glovo),0), COALESCE(SUM(earn_uber),0), COALESCE(SUM(total_brutto),0), COALESCE(SUM(total_netto),0) FROM shifts WHERE user_id={ph} AND end_mileage IS NOT NULL AND {wp}",(uid,*params))
     row=cur.fetchone(); conn.close(); return row
 
+def format_report(title, date_range, cnt, km, eg, eu, brutto, netto):
+    if cnt==0:
+        return f"{title}:{date_range}\nЗмін: 0\n🛣 0.0 км\n⛽ Паливо: 0.0 л (10л/100км)\n💰 Glovo: 0.0 zł | Uber: 0.0 zł\n💵 БРУТО: 0.0 zł\n🏛 ЗУС: -0.0 zł\n💳 НЕТТО: 0.0 zł"
+    zus=round(brutto*ZUS,2)
+    fuel=round(km*10/100,1)
+    return f"{title}:{date_range}\nЗмін: {cnt}\n🛣 {km} км\n⛽ Паливо: {fuel} л (10л/100км)\n💰 Glovo: {round(eg,2)} zł | Uber: {round(eu,2)} zł\n💵 БРУТО: {round(brutto,2)} zł\n🏛 ЗУС: -{zus} zł\n💳 НЕТТО: {round(netto,2)} zł"
+
 async def today_cmd(update,context):
-    r=get_stats(update.effective_user.id,"date=?",(date.today().isoformat(),)); cnt,km,eg,eu,brutto,netto=r
-    if cnt==0: await update.message.reply_text("Сьогодні немає",reply_markup=MAIN_KB); return
-    await update.message.reply_text(f"📊 Сьогодні: {cnt} змін, {km}км, БРУТО {brutto}, НЕТТО {netto}",reply_markup=MAIN_KB)
+    today_str=date.today().isoformat()
+    r=get_stats(update.effective_user.id,"date=?",(today_str,))
+    cnt,km,eg,eu,brutto,netto=r
+    if cnt==0: await update.message.reply_text(f"📊 Сьогодні:{date.today().strftime('%d.%m')}\nЗмін: 0",reply_markup=MAIN_KB); return
+    dr=date.today().strftime("%d.%m")
+    await update.message.reply_text(format_report("📊 Сьогодні",dr,cnt,km,eg,eu,brutto,netto),reply_markup=MAIN_KB)
 
 async def week_cmd(update,context):
-    mon=(date.today()-timedelta(days=date.today().weekday())).isoformat(); r=get_stats(update.effective_user.id,"date>=?",(mon,)); cnt,km,eg,eu,brutto,netto=r; await update.message.reply_text(f"📅 Тиждень: {cnt} змін, {km}км, БРУТО {brutto}, НЕТТО {netto}",reply_markup=MAIN_KB)
+    today=date.today()
+    mon=today-timedelta(days=today.weekday())
+    sun=mon+timedelta(days=6)
+    r=get_stats(update.effective_user.id,"date>=? AND date<=?",(mon.isoformat(),today.isoformat()))
+    cnt,km,eg,eu,brutto,netto=r
+    dr=f"{mon.strftime('%d.%m')}-{sun.strftime('%d.%m')}"
+    await update.message.reply_text(format_report("📅 Тиждень",dr,cnt,km,eg,eu,brutto,netto),reply_markup=MAIN_KB)
 
+async def last_week_cmd(update,context):
+    today=date.today()
+    this_mon=today-timedelta(days=today.weekday())
+    last_mon=this_mon-timedelta(days=7)
+    last_sun=last_mon+timedelta(days=6)
+    r=get_stats(update.effective_user.id,"date>=? AND date<=?",(last_mon.isoformat(),last_sun.isoformat()))
+    cnt,km,eg,eu,brutto,netto=r
+    dr=f"{last_mon.strftime('%d.%m')}-{last_sun.strftime('%d.%m')}"
+    await update.message.reply_text(format_report("⏪ Минулий тиждень",dr,cnt,km,eg,eu,brutto,netto),reply_markup=MAIN_KB)
 
 async def month_cmd(update,context):
     today=date.today()
@@ -124,7 +150,6 @@ async def month_cmd(update,context):
     else:
         last_day=date(today.year,today.month+1,1)-timedelta(days=1)
     start_monday=first_day-timedelta(days=first_day.weekday())
-    
     text=f"📆 Місяць:{today.strftime('%m.%Y')}\n\n"
     week_start=start_monday
     while week_start<=last_day:
@@ -132,31 +157,89 @@ async def month_cmd(update,context):
         if week_end>=first_day and week_start<=last_day:
             r=get_stats(update.effective_user.id,"date>=? AND date<=?",(week_start.isoformat(),week_end.isoformat()))
             cnt,km,eg,eu,brutto,netto=r
-            # payout for this week
             conn2=get_conn(); cur2=conn2.cursor(); ph2="%s" if is_pg(conn2) else "?"
             try:
                 q = f"SELECT COALESCE(SUM(amount),0) FROM payouts WHERE user_id={ph2} AND period_start>=%s AND period_start<=%s" if is_pg(conn2) else f"SELECT COALESCE(SUM(amount),0) FROM payouts WHERE user_id={ph2} AND period_start>=? AND period_start<=?"
                 cur2.execute(q, (update.effective_user.id, week_start.isoformat(), week_end.isoformat()))
                 payout=cur2.fetchone()[0] or 0
-            except Exception as e:
-                print(f"payout error {e}")
+            except:
                 payout=0
             conn2.close()
-            
             dr=f"{week_start.strftime('%d.%m')}-{week_end.strftime('%d.%m')}"
             zus=round(brutto*ZUS,2) if brutto else 0.0
             fuel=round(km*10/100,1) if km else 0.0
-            eg_r=round(eg,2); eu_r=round(eu,2); brutto_r=round(brutto,2); netto_r=round(netto,2)
-            payout_str=f"{payout} zł" if payout and payout!=0 else "0.0 zł"
-            
-            text+=f"📅 Тиждень:{dr}\nЗмін: {cnt}\n🛣 {km} км\n⛽ Паливо: {fuel} л (10л/100км)\n💰 Glovo: {eg_r} zł | Uber: {eu_r} zł\n💵 БРУТО: {brutto_r} zł\n🏛 ЗУС: -{zus} zł\n💳 НЕТТО: {netto_r} zł\n💸 ВИПЛАТА: {payout_str}\n\n"
+            payout_str=f"{round(payout,2)} zł" if payout and payout!=0 else "0.0 zł"
+            text+=f"📅 Тиждень:{dr}\nЗмін: {cnt}\n🛣 {km} км\n⛽ Паливо: {fuel} л (10л/100км)\n💰 Glovo: {round(eg,2)} zł | Uber: {round(eu,2)} zł\n💵 БРУТО: {round(brutto,2)} zł\n🏛 ЗУС: -{zus} zł\n💳 НЕТТО: {round(netto,2)} zł\n💸 ВИПЛАТА: {payout_str}\n\n"
         week_start+=timedelta(days=7)
-    
     if text.strip()==f"📆 Місяць:{today.strftime('%m.%Y')}":
         text+="Немає змін в цьому місяці"
-    
     await update.message.reply_text(text.strip(),reply_markup=MAIN_KB)
 
+async def all_cmd(update,context):
+    conn=get_conn(); cur=conn.cursor(); ph="%s" if is_pg(conn) else "?"; cur.execute(f"SELECT id,date,mileage,total_brutto,total_netto FROM shifts WHERE user_id={ph} AND end_mileage IS NOT NULL ORDER BY id DESC LIMIT 15",(update.effective_user.id,)); rows=cur.fetchall(); conn.close()
+    if not rows: await update.message.reply_text("Немає",reply_markup=MAIN_KB); return
+    await update.message.reply_text("📋 Останні (ID | Дата | Км | Бруто→Нетто):\n"+"\n".join([f"{r[0]} | {r[1]} {r[2]}км {r[3]}→{r[4]}" for r in rows]),reply_markup=MAIN_KB)
+
+async def payout_start(update,context): await update.message.reply_text("💳 Скільки на карту?"); return PAYOUT_AMOUNT
+async def payout_amount(update,context):
+    try: val=float(update.message.text.replace(",",".").replace(" ",""))
+    except: await update.message.reply_text("Число"); return PAYOUT_AMOUNT
+    context.user_data["payout_amount"]=val; today=date.today(); lm=today-timedelta(days=today.weekday()+7); ls=lm+timedelta(days=6); label=f"{lm.strftime('%d.%m')}-{ls.strftime('%d.%m')}"; context.user_data["auto_start"]=lm.isoformat(); context.user_data["auto_end"]=ls.isoformat(); context.user_data["auto_label"]=label; await update.message.reply_text(f"Період? {label} /auto або свій:"); return PAYOUT_PERIOD
+async def payout_period(update,context):
+    txt=update.message.text.strip()
+    if txt=="/auto": label=context.user_data["auto_label"]; ps=context.user_data["auto_start"]; pe=context.user_data["auto_end"]
+    else: label=txt; ps=context.user_data.get("auto_start"); pe=context.user_data.get("auto_end")
+    amt=context.user_data["payout_amount"]; conn=get_conn(); cur=conn.cursor(); ph="%s" if is_pg(conn) else "?"; cur.execute(f"INSERT INTO payouts (user_id,amount,period_label,period_start,period_end,created_at) VALUES ({ph},{ph},{ph},{ph},{ph},{ph})",(update.effective_user.id,amt,label,ps,pe,datetime.now().isoformat())); conn.commit(); conn.close()
+    await update.message.reply_text(f"✅ {amt}zł за {label}!",reply_markup=MAIN_KB); context.user_data.clear(); return ConversationHandler.END
+async def payouts_list(update,context):
+    conn=get_conn(); cur=conn.cursor(); ph="%s" if is_pg(conn) else "?"; cur.execute(f"SELECT amount,period_label FROM payouts WHERE user_id={ph} ORDER BY id DESC LIMIT 10",(update.effective_user.id,)); rows=cur.fetchall(); conn.close()
+    if not rows: await update.message.reply_text("Немає виплат",reply_markup=MAIN_KB); return
+    await update.message.reply_text("💳 Виплати:\n"+"\n".join([f"{r[1]} → {r[0]}" for r in rows]),reply_markup=MAIN_KB)
+
+async def delete_start(update,context):
+    conn=get_conn(); cur=conn.cursor(); ph="%s" if is_pg(conn) else "?"
+    cur.execute(f"SELECT id,date,mileage,total_brutto,total_netto FROM shifts WHERE user_id={ph} AND end_mileage IS NOT NULL ORDER BY id DESC LIMIT 10",(update.effective_user.id,))
+    rows=cur.fetchall(); conn.close()
+    if not rows:
+        await update.message.reply_text("Немає змін для видалення",reply_markup=MAIN_KB)
+        return ConversationHandler.END
+    text="🗑 Вибери ID зміни для видалення:\n\n"
+    for r in rows:
+        text+=f"ID {r[0]} | {r[1]} | {r[2]}км | {r[3]}→{r[4]}zł\n"
+    text+="\nНапиши ID (наприклад 5) або /cancel"
+    await update.message.reply_text(text)
+    return DELETE_ID
+
+async def delete_id(update,context):
+    try:
+        del_id=int(update.message.text.strip())
+    except:
+        await update.message.reply_text("Введи тільки ID числом, наприклад 5")
+        return DELETE_ID
+    conn=get_conn(); cur=conn.cursor(); ph="%s" if is_pg(conn) else "?"
+    cur.execute(f"SELECT id,date,mileage,total_brutto,total_netto FROM shifts WHERE user_id={ph} AND id={ph}",(update.effective_user.id,del_id))
+    row=cur.fetchone(); conn.close()
+    if not row:
+        await update.message.reply_text(f"Зміну з ID {del_id} не знайдено. Спробуй інший ID.")
+        return DELETE_ID
+    context.user_data["delete_id"]=del_id
+    context.user_data["delete_info"]=row
+    await update.message.reply_text(f"Ти хочеш видалити:\nID {row[0]} | {row[1]} | {row[2]}км | {row[3]}→{row[4]}zł\n\nПідтверди: напиши ТАК або НІ")
+    return DELETE_CONFIRM
+
+async def delete_confirm(update,context):
+    txt=update.message.text.strip().lower()
+    if txt not in ["так","tak","yes","y","да"]:
+        await update.message.reply_text("Скасовано видалення",reply_markup=MAIN_KB)
+        context.user_data.clear()
+        return ConversationHandler.END
+    del_id=context.user_data["delete_id"]
+    conn=get_conn(); cur=conn.cursor(); ph="%s" if is_pg(conn) else "?"
+    cur.execute(f"DELETE FROM shifts WHERE user_id={ph} AND id={ph}",(update.effective_user.id,del_id))
+    conn.commit(); conn.close()
+    await update.message.reply_text(f"✅ Зміну ID {del_id} видалено!",reply_markup=MAIN_KB)
+    context.user_data.clear()
+    return ConversationHandler.END
 
 def run_bot():
     import asyncio; asyncio.set_event_loop(asyncio.new_event_loop())
@@ -166,15 +249,15 @@ def run_bot():
     conv_payout=ConversationHandler(entry_points=[MessageHandler(filters.Regex("^💳 Виплата на карту$"),payout_start)],states={PAYOUT_AMOUNT:[MessageHandler(filters.TEXT & ~filters.COMMAND,payout_amount)],PAYOUT_PERIOD:[MessageHandler(filters.TEXT & ~filters.COMMAND,payout_period),CommandHandler("auto",payout_period)]},fallbacks=[CommandHandler("cancel",cancel)],allow_reentry=True)
     conv_delete=ConversationHandler(entry_points=[MessageHandler(filters.Regex("^🗑 Видалити зміну$"),delete_start),CommandHandler("delete",delete_start)],states={DELETE_ID:[MessageHandler(filters.TEXT & ~filters.COMMAND,delete_id)],DELETE_CONFIRM:[MessageHandler(filters.TEXT & ~filters.COMMAND,delete_confirm)]},fallbacks=[CommandHandler("cancel",cancel)],allow_reentry=True)
     app.add_handler(conv_shift); app.add_handler(conv_payout); app.add_handler(conv_delete)
-    app.add_handler(CommandHandler("start",start)); app.add_handler(CommandHandler("help",help_cmd)); app.add_handler(CommandHandler("today",today_cmd)); app.add_handler(CommandHandler("week",week_cmd)); app.add_handler(CommandHandler("month",month_cmd)); app.add_handler(CommandHandler("payouts",payouts_list)); app.add_handler(CommandHandler("delete",delete_start))
-    app.add_handler(MessageHandler(filters.Regex("^📊 Сьогодні$"),today_cmd)); app.add_handler(MessageHandler(filters.Regex("^📅 Тиждень$"),week_cmd)); app.add_handler(MessageHandler(filters.Regex("^📆 Місяць$"),month_cmd)); app.add_handler(MessageHandler(filters.Regex("^📋 Всі зміни$"),all_cmd)); app.add_handler(MessageHandler(filters.Regex("^❓ Допомога$"),help_cmd))
-    print("Bot V2+delete started"); app.run_polling(stop_signals=None,close_loop=False)
+    app.add_handler(CommandHandler("start",start)); app.add_handler(CommandHandler("help",help_cmd)); app.add_handler(CommandHandler("today",today_cmd)); app.add_handler(CommandHandler("week",week_cmd)); app.add_handler(CommandHandler("lastweek",last_week_cmd)); app.add_handler(CommandHandler("month",month_cmd)); app.add_handler(CommandHandler("payouts",payouts_list)); app.add_handler(CommandHandler("delete",delete_start))
+    app.add_handler(MessageHandler(filters.Regex("^📊 Сьогодні$"),today_cmd)); app.add_handler(MessageHandler(filters.Regex("^📅 Тиждень$"),week_cmd)); app.add_handler(MessageHandler(filters.Regex("^⏪ Минулий тиждень$"),last_week_cmd)); app.add_handler(MessageHandler(filters.Regex("^📆 Місяць$"),month_cmd)); app.add_handler(MessageHandler(filters.Regex("^📋 Всі зміни$"),all_cmd)); app.add_handler(MessageHandler(filters.Regex("^❓ Допомога$"),help_cmd))
+    print("Bot V2+delete+month started"); app.run_polling(stop_signals=None,close_loop=False)
 
 flask_app=Flask(__name__)
 @flask_app.route('/')
-def home(): return f"Bot V2+delete running! | DB: {'Postgres' if DATABASE_URL else 'SQLite'}"
+def home(): return f"Bot V2+delete+month running! | DB: {'Postgres' if DATABASE_URL else 'SQLite'}"
 
 if __name__=="__main__":
     Thread(target=run_bot,daemon=True).start()
     port=int(os.environ.get("PORT",10000))
-    print(f"Starting Flask V2+delete on {port}"); flask_app.run(host="0.0.0.0",port=port)
+    print(f"Starting Flask V2+delete+month on {port}"); flask_app.run(host="0.0.0.0",port=port)
