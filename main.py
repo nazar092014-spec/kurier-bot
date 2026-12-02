@@ -39,7 +39,7 @@ def init_db():
 
 init_db()
 
-MAIN_KB=ReplyKeyboardMarkup([["🚕 Почати зміну","🏁 Закінчити зміну"],["📊 Сьогодні","📅 Тиждень"],["⏪ Минулий тиждень","📆 Місяць"],["📋 Всі зміни","💳 Виплата на карту"],["🗑 Видалити зміну","❓ Допомога"]],resize_keyboard=True)
+MAIN_KB=ReplyKeyboardMarkup([["🚕 Почати зміну","🏁 Закінчити зміну"],["📊 Сьогодні","⏪ Вчора"],["📅 Тиждень","⏪ Минулий тиждень"],["📆 Місяць","📋 Всі зміни"],["💳 Виплата на карту","🗑 Видалити зміну"],["❓ Допомога"]],resize_keyboard=True)
 
 START_MILEAGE,END_MILEAGE,EARN_GLOVO,EARN_UBER,NOTE=range(5)
 PAYOUT_AMOUNT,PAYOUT_PERIOD=5,6
@@ -123,24 +123,55 @@ async def today_cmd(update,context):
     dr=date.today().strftime("%d.%m")
     await update.message.reply_text(format_report("📊 Сьогодні",dr,cnt,km,eg,eu,brutto,netto),reply_markup=MAIN_KB)
 
+
 async def week_cmd(update,context):
     today=date.today()
     mon=today-timedelta(days=today.weekday())
     sun=mon+timedelta(days=6)
-    r=get_stats(update.effective_user.id,"date>=? AND date<=?",(mon.isoformat(),today.isoformat()))
-    cnt,km,eg,eu,brutto,netto=r
-    dr=f"{mon.strftime('%d.%m')}-{sun.strftime('%d.%m')}"
-    await update.message.reply_text(format_report("📅 Тиждень",dr,cnt,km,eg,eu,brutto,netto),reply_markup=MAIN_KB)
+    txt=build_week_detail(update.effective_user.id, mon, sun, "📅 Тиждень")
+    await update.message.reply_text(txt, reply_markup=MAIN_KB)
 
 async def last_week_cmd(update,context):
     today=date.today()
     this_mon=today-timedelta(days=today.weekday())
     last_mon=this_mon-timedelta(days=7)
     last_sun=last_mon+timedelta(days=6)
-    r=get_stats(update.effective_user.id,"date>=? AND date<=?",(last_mon.isoformat(),last_sun.isoformat()))
+    txt=build_week_detail(update.effective_user.id, last_mon, last_sun, "⏪ Минулий тиждень")
+    await update.message.reply_text(txt, reply_markup=MAIN_KB)
+
+def build_week_detail(uid, mon, sun, title):
+    day_names = ["Понеділок", "Вівторок", "Середа", "Четвер", "П\u0027ятниця", "Субота", "Неділя"]
+    dr=f"{mon.strftime('%d.%m')}-{sun.strftime('%d.%m')}"
+    text=f"{title}:{dr}\n\n"
+    total_cnt=0; total_km=0; total_eg=0; total_eu=0; total_brutto=0; total_netto=0
+    for i in range(7):
+        d = mon + timedelta(days=i)
+        r = get_stats(uid, "date=?", (d.isoformat(),))
+        cnt, km, eg, eu, brutto, netto = r
+        total_cnt+=cnt; total_km+=km; total_eg+=eg; total_eu+=eu; total_brutto+=brutto; total_netto+=netto
+        zus = round(brutto*ZUS,2) if brutto else 0.0
+        fuel = round(km*10/100,1) if km else 0.0
+        text+=f"🗓️ {day_names[i]} {d.strftime('%d.%m.%Y')}\nЗмін: {cnt}\n🛣 {km} км\n⛽ Паливо: {fuel} л (10л/100км)\n💰 Glovo: {round(eg,2)} zł | Uber: {round(eu,2)} zł\n💵 БРУТО: {round(brutto,2)} zł\n🏛 ЗУС: -{zus} zł\n💳 НЕТТО: {round(netto,2)} zł\n\n"
+    conn2=get_conn(); cur2=conn2.cursor(); ph2="%s" if is_pg(conn2) else "?"
+    try:
+        q = f"SELECT COALESCE(SUM(amount),0) FROM payouts WHERE user_id={ph2} AND period_start>=%s AND period_start<=%s" if is_pg(conn2) else f"SELECT COALESCE(SUM(amount),0) FROM payouts WHERE user_id={ph2} AND period_start>=? AND period_start<=?"
+        cur2.execute(q, (uid, mon.isoformat(), sun.isoformat()))
+        payout=cur2.fetchone()[0] or 0
+    except:
+        payout=0
+    conn2.close()
+    total_zus = round(total_brutto*ZUS,2) if total_brutto else 0.0
+    total_fuel = round(total_km*10/100,1) if total_km else 0.0
+    payout_str = f"{round(payout,2)} zł" if payout and payout!=0 else "0.0 zł"
+    text+=f"📊 ПІДСУМОК ТИЖНЯ:\nЗмін: {total_cnt}\n🛣 {total_km} км\n⛽ Паливо: {total_fuel} л (10л/100км)\n💰 Glovo: {round(total_eg,2)} zł | Uber: {round(total_eu,2)} zł\n💵 БРУТО: {round(total_brutto,2)} zł\n🏛 ЗУС: -{total_zus} zł\n💳 НЕТТО: {round(total_netto,2)} zł\n💸 ВИПЛАТА: {payout_str}"
+    return text
+
+async def yesterday_cmd(update,context):
+    yest=date.today()-timedelta(days=1)
+    r=get_stats(update.effective_user.id,"date=?",(yest.isoformat(),))
     cnt,km,eg,eu,brutto,netto=r
-    dr=f"{last_mon.strftime('%d.%m')}-{last_sun.strftime('%d.%m')}"
-    await update.message.reply_text(format_report("⏪ Минулий тиждень",dr,cnt,km,eg,eu,brutto,netto),reply_markup=MAIN_KB)
+    dr=yest.strftime("%d.%m")
+    await update.message.reply_text(format_report("⏪ Вчора",dr,cnt,km,eg,eu,brutto,netto),reply_markup=MAIN_KB)
 
 async def month_cmd(update,context):
     today=date.today()
@@ -249,8 +280,8 @@ def run_bot():
     conv_payout=ConversationHandler(entry_points=[MessageHandler(filters.Regex("^💳 Виплата на карту$"),payout_start)],states={PAYOUT_AMOUNT:[MessageHandler(filters.TEXT & ~filters.COMMAND,payout_amount)],PAYOUT_PERIOD:[MessageHandler(filters.TEXT & ~filters.COMMAND,payout_period),CommandHandler("auto",payout_period)]},fallbacks=[CommandHandler("cancel",cancel)],allow_reentry=True)
     conv_delete=ConversationHandler(entry_points=[MessageHandler(filters.Regex("^🗑 Видалити зміну$"),delete_start),CommandHandler("delete",delete_start)],states={DELETE_ID:[MessageHandler(filters.TEXT & ~filters.COMMAND,delete_id)],DELETE_CONFIRM:[MessageHandler(filters.TEXT & ~filters.COMMAND,delete_confirm)]},fallbacks=[CommandHandler("cancel",cancel)],allow_reentry=True)
     app.add_handler(conv_shift); app.add_handler(conv_payout); app.add_handler(conv_delete)
-    app.add_handler(CommandHandler("start",start)); app.add_handler(CommandHandler("help",help_cmd)); app.add_handler(CommandHandler("today",today_cmd)); app.add_handler(CommandHandler("week",week_cmd)); app.add_handler(CommandHandler("lastweek",last_week_cmd)); app.add_handler(CommandHandler("month",month_cmd)); app.add_handler(CommandHandler("payouts",payouts_list)); app.add_handler(CommandHandler("delete",delete_start))
-    app.add_handler(MessageHandler(filters.Regex("^📊 Сьогодні$"),today_cmd)); app.add_handler(MessageHandler(filters.Regex("^📅 Тиждень$"),week_cmd)); app.add_handler(MessageHandler(filters.Regex("^⏪ Минулий тиждень$"),last_week_cmd)); app.add_handler(MessageHandler(filters.Regex("^📆 Місяць$"),month_cmd)); app.add_handler(MessageHandler(filters.Regex("^📋 Всі зміни$"),all_cmd)); app.add_handler(MessageHandler(filters.Regex("^❓ Допомога$"),help_cmd))
+    app.add_handler(CommandHandler("start",start)); app.add_handler(CommandHandler("help",help_cmd)); app.add_handler(CommandHandler("today",today_cmd)); app.add_handler(CommandHandler("yesterday",yesterday_cmd)); app.add_handler(CommandHandler("week",week_cmd)); app.add_handler(CommandHandler("lastweek",last_week_cmd)); app.add_handler(CommandHandler("month",month_cmd)); app.add_handler(CommandHandler("payouts",payouts_list)); app.add_handler(CommandHandler("delete",delete_start))
+    app.add_handler(MessageHandler(filters.Regex("^📊 Сьогодні$"),today_cmd)); app.add_handler(MessageHandler(filters.Regex("^⏪ Вчора$"),yesterday_cmd)); app.add_handler(MessageHandler(filters.Regex("^📅 Тиждень$"),week_cmd)); app.add_handler(MessageHandler(filters.Regex("^⏪ Минулий тиждень$"),last_week_cmd)); app.add_handler(MessageHandler(filters.Regex("^📆 Місяць$"),month_cmd)); app.add_handler(MessageHandler(filters.Regex("^📋 Всі зміни$"),all_cmd)); app.add_handler(MessageHandler(filters.Regex("^❓ Допомога$"),help_cmd))
     print("Bot V2+delete+month started"); app.run_polling(stop_signals=None,close_loop=False)
 
 flask_app=Flask(__name__)
