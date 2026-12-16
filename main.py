@@ -151,7 +151,7 @@ def build_week_detail(uid, mon, sun, title):
         total_cnt+=cnt; total_km+=km; total_eg+=eg; total_eu+=eu; total_brutto+=brutto; total_netto+=netto
         zus = round(brutto*ZUS,2) if brutto else 0.0
         fuel = round(km*10/100,1) if km else 0.0
-        text+=f"🗓️ {day_names[i]} {d.strftime('%d.%m.%Y')}\nЗмін: {cnt}\n🛣 {km} км\n⛽ Паливо: {fuel} л (10л/100км)\n💰 Glovo: {round(eg,2)} zł | Uber: {round(eu,2)} zł\n💵 БРУТО: {round(brutto,2)} zł\n🏛 ЗУС: -{zus} zł\n💳 НЕТТО: {round(netto,2)} zł\n\n"
+        text+=f"🗓️ {day_names[i]} {d.strftime('%d.%m.%Y')}\nЗмін: {cnt}\n🛣 {km} км\n⛽ Паливо: {fuel} л (10л/100км)\n💰 Glovo: {round(eg,2)} zł | Uber: {round(eu,2)} zł\n💵 БРУТО: {round(brutto,2)} zł\n🏛 ЗУС: -{zus} zł\n💳 Glovo НЕТТО: {round(eg*(1-ZUS),2)} zł | Uber НЕТТО: {round(eu*(1-ZUS),2)} zł\n💳 НЕТТО разом: {round(netto,2)} zł\n\n"
     conn2=get_conn(); cur2=conn2.cursor(); ph2="%s" if is_pg(conn2) else "?"
     try:
         q = f"SELECT COALESCE(SUM(amount),0) FROM payouts WHERE user_id={ph2} AND period_start>=%s AND period_start<=%s" if is_pg(conn2) else f"SELECT COALESCE(SUM(amount),0) FROM payouts WHERE user_id={ph2} AND period_start>=? AND period_start<=?"
@@ -163,7 +163,7 @@ def build_week_detail(uid, mon, sun, title):
     total_zus = round(total_brutto*ZUS,2) if total_brutto else 0.0
     total_fuel = round(total_km*10/100,1) if total_km else 0.0
     payout_str = f"{round(payout,2)} zł" if payout and payout!=0 else "0.0 zł"
-    text+=f"📊 ПІДСУМОК ТИЖНЯ:\nЗмін: {total_cnt}\n🛣 {total_km} км\n⛽ Паливо: {total_fuel} л (10л/100км)\n💰 Glovo: {round(total_eg,2)} zł | Uber: {round(total_eu,2)} zł\n💵 БРУТО: {round(total_brutto,2)} zł\n🏛 ЗУС: -{total_zus} zł\n💳 НЕТТО: {round(total_netto,2)} zł\n💸 ВИПЛАТА: {payout_str}"
+    text+=f"📊 ПІДСУМОК ТИЖНЯ:\nЗмін: {total_cnt}\n🛣 {total_km} км\n⛽ Паливо: {total_fuel} л (10л/100км)\n💰 Glovo: {round(total_eg,2)} zł | Uber: {round(total_eu,2)} zł\n💵 БРУТО: {round(total_brutto,2)} zł\n🏛 ЗУС: -{total_zus} zł\n💳 Glovo НЕТТО: {round(total_eg*(1-ZUS),2)} zł | Uber НЕТТО: {round(total_eu*(1-ZUS),2)} zł\n💳 НЕТТО разом: {round(total_netto,2)} zł\n💸 ВИПЛАТА: {payout_str}"
     return text
 
 async def yesterday_cmd(update,context):
